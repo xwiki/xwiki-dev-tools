@@ -58,15 +58,15 @@ function xml_delete ()
   xmlstarlet ed -P --inplace "${POM_NAMESPACE[@]}" -d "$2" "$1"
 }
 
-## Keeps in the [versions] attachment of the element $2 of the file $1 only the versions $3, or removes the attachment
-## (and the attachments element if it's then empty) when $3 is empty.
+## Keeps in the [observedInVersions] attachment of the element $2 of the file $1 only the versions $3, or removes the
+## attachment (and the attachments element if it's then empty) when $3 is empty.
 function update_versions_attachment ()
 {
   local file=$1 element=$2 kept=$3
   if [[ -n "$kept" ]]; then
-    xmlstarlet ed -P --inplace "${POM_NAMESPACE[@]}" -u "$element/m:attachments/m:versions" -v "$kept" "$file"
+    xmlstarlet ed -P --inplace "${POM_NAMESPACE[@]}" -u "$element/m:attachments/m:observedInVersions" -v "$kept" "$file"
   else
-    xml_delete "$file" "$element/m:attachments/m:versions"
+    xml_delete "$file" "$element/m:attachments/m:observedInVersions"
     if [[ $(xml_value "$file" "count($element/m:attachments/*)") == 0 ]]; then
       xml_delete "$file" "$element/m:attachments"
     fi
@@ -75,10 +75,10 @@ function update_versions_attachment ()
 
 ## Removes from the revapi ignores of the pom $1 the versions which are not needed anymore once the version $2 is
 ## released, on a branch whose current version is $3 (without -SNAPSHOT). See filter_unreleased_versions.
-## The versions are given as a comma-separated list in a [versions] attachment of each difference, or of its
-## revapi.differences group for the differences without their own. A difference whose versions are all removed is
-## removed, and so is a group whose differences are all removed. A difference without any [versions] attachment is
-## removed with a warning.
+## The versions are given as a comma-separated list in an [observedInVersions] attachment of each difference, or of
+## its revapi.differences group for the differences without their own. A difference whose versions are all removed is
+## removed, and so is a group whose differences are all removed. A difference without any [observedInVersions]
+## attachment is removed with a warning.
 function cleanup_revapi_ignores ()
 {
   local file=$1 released=$2 current=$3
@@ -88,13 +88,13 @@ function cleanup_revapi_ignores ()
   ## Iterate backwards so that deleting a node doesn't shift the indexes of the nodes still to visit.
   for ((g = group_count; g >= 1; g--)); do
     group="($REVAPI_GROUPS)[$g]"
-    group_versions=$(xml_value "$file" "$group/m:attachments/m:versions")
+    group_versions=$(xml_value "$file" "$group/m:attachments/m:observedInVersions")
     group_kept=$(filter_unreleased_versions "$group_versions" "$released" "$current")
 
     item_count=$(xml_value "$file" "count($group/m:differences/m:item)")
     for ((i = item_count; i >= 1; i--)); do
       item="$group/m:differences/m:item[$i]"
-      item_versions=$(xml_value "$file" "$item/m:attachments/m:versions")
+      item_versions=$(xml_value "$file" "$item/m:attachments/m:observedInVersions")
       if [[ -n "$item_versions" ]]; then
         kept=$(filter_unreleased_versions "$item_versions" "$released" "$current")
         if [[ -n "$kept" ]]; then
@@ -104,8 +104,9 @@ function cleanup_revapi_ignores ()
       elif [[ -n "$group_kept" ]]; then
         continue
       elif [[ -z "$group_versions" ]]; then
-        echo "WARNING: removing the revapi ignore without [versions] attachment [$(xml_value "$file" "$item/m:code")]" \
-          "[$(xml_value "$file" "$item/m:old")] [$(xml_value "$file" "$item/m:new")]"
+        echo "WARNING: removing the revapi ignore without [observedInVersions] attachment" \
+          "[$(xml_value "$file" "$item/m:code")]" "[$(xml_value "$file" "$item/m:old")]" \
+          "[$(xml_value "$file" "$item/m:new")]"
       fi
       xml_delete "$file" "$item"
     done

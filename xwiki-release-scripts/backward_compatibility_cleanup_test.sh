@@ -81,16 +81,17 @@ function item ()
 
 function versions ()
 {
-  echo "<attachments><versions>$1</versions></attachments>"
+  echo "<attachments><observedInVersions>$1</observedInVersions></attachments>"
 }
 
-## Prints the [versions] of the item with the code $2 in the file $1, or "removed" if there's no such item anymore.
+## Prints the [observedInVersions] of the item with the code $2 in the file $1, or "removed" if there's no such item
+## anymore.
 function item_versions ()
 {
   if [[ $(xml_value "$1" "count(//m:item[m:code='$2'])") == 0 ]]; then
     echo "removed"
   else
-    xml_value "$1" "//m:item[m:code='$2']/m:attachments/m:versions"
+    xml_value "$1" "//m:item[m:code='$2']/m:attachments/m:observedInVersions"
   fi
 }
 
@@ -129,7 +130,7 @@ function test_group_versions ()
   ## Empty groups are removed: only the 2 groups with a remaining item are left.
   assert_equals "group: remaining groups" "2" "$(xml_value "$file" "count($REVAPI_GROUPS)")"
   assert_equals "group: filtered versions" "19.0.0" \
-    "$(xml_value "$file" "$REVAPI_GROUPS[m:differences/m:item/m:code='kept']/m:attachments/m:versions")"
+    "$(xml_value "$file" "$REVAPI_GROUPS[m:differences/m:item/m:code='kept']/m:attachments/m:observedInVersions")"
   ## The group whose versions are all released doesn't keep an empty attachments element.
   assert_equals "group: removed attachments" "0" \
     "$(xml_value "$file" "count($REVAPI_GROUPS[m:differences/m:item/m:code='own']/m:attachments)")"
@@ -142,9 +143,9 @@ function test_without_versions ()
   local output=$(cleanup_revapi_ignores "$file" 18.10.1 19.0.0)
 
   assert_equals "no versions: removed" "removed" "$(item_versions "$file" legacy)"
-  assert_equals "no versions: warning" \
-    "WARNING: removing the revapi ignore without [versions] attachment [legacy] [method void org.xwiki.Foo::bar()] []" \
-    "$output"
+  local expected="WARNING: removing the revapi ignore without [observedInVersions] attachment [legacy]"
+  expected+=" [method void org.xwiki.Foo::bar()] []"
+  assert_equals "no versions: warning" "$expected" "$output"
   assert_equals "no versions: groups" "0" "$(xml_value "$file" "count($REVAPI_GROUPS)")"
 }
 
