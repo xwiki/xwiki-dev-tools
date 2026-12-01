@@ -419,7 +419,8 @@ function finish_release_after_publish() {
   post_update_versions
   push_release
   push_tag
-  # The cleanup comes last because it deletes the npm packages built by release:perform, see publish_npm().
+  # The cleanup comes last, so that a failed npm publication leaves the clone as -n needs it. The cleanup does not delete
+  # target/checkout, which git clean skips as a nested repository: the next release removes it.
   if [[ $1 == 'xwiki-platform' ]]
   then
     # Decide from the tag, so that a missing target/checkout cannot silently skip the publication of the npm packages.
@@ -484,7 +485,13 @@ function publish_npm() {
     if [[ $1 == 'true' ]]
     then
       echo -e "\033[1;31mCannot publish the npm packages: $RELEASE_CHECKOUT_DIR/pnpm-workspace.yaml does not exist in this clone.\033[0m"
-      echo -e "\033[1;31mThe build of the failed run must still be present. Otherwise, publish the npm packages from a fresh build of the tag ${TAG_NAME}.\033[0m"
+      echo -e "\033[1;31mThe build of the failed run must still be present. Otherwise, publish the npm packages from a fresh build of the tag ${TAG_NAME}:\033[0m"
+      echo "  git worktree add --detach /tmp/${TAG_NAME} ${TAG_NAME}"
+      echo "  $PRGDIR/npm-publish/publish.sh /tmp/${TAG_NAME} --check"
+      echo "  $PRGDIR/npm-publish/publish.sh /tmp/${TAG_NAME}"
+      echo "  git worktree remove --force /tmp/${TAG_NAME}"
+      echo "  git checkout master && git branch -D ${RELEASE_BRANCH}"
+      echo "The --check run builds the packages, the second run publishes the ones missing from the registry."
       exit -1
     fi
     echo -e "\033[0;32m* No npm packages to publish\033[0m"
@@ -507,6 +514,8 @@ function publish_npm() {
   echo "Stay until the end of the publication: pnpm prints a new link when the 5 minutes are over, and fails if it is not approved within 5 minutes."
   # Without "|| exit", a closed input (e.g. a lost SSH connection) would skip this prompt and start the publication with
   # nobody to approve it.
+  # Everything but the npm publication is done at this point: an interrupted publication is resumed with -n.
+  trap 'echo -e "\n\033[1;31mThe npm publication was interrupted. Run this script again with -n to publish the npm packages, without cleaning this clone.\033[0m"; exit -1' INT
   read -e -p "Press Enter when you are ready> " tmp || exit -1
   until $PRGDIR/npm-publish/publish.sh $RELEASE_CHECKOUT_DIR
   do
@@ -521,6 +530,7 @@ function publish_npm() {
       exit -1
     fi
   done
+  trap - INT
 }
 
 # Resume an xwiki-platform release whose npm publication failed: publish the npm packages and run the last cleanup.
