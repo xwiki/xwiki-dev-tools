@@ -486,6 +486,7 @@ function publish_npm() {
     then
       echo -e "\033[1;31mCannot publish the npm packages: $RELEASE_CHECKOUT_DIR/pnpm-workspace.yaml does not exist in this clone.\033[0m"
       echo -e "\033[1;31mThe build of the failed run must still be present. Otherwise, publish the npm packages from a fresh build of the tag ${TAG_NAME}:\033[0m"
+      echo "  cd $(pwd)"
       echo "  git worktree add --detach /tmp/${TAG_NAME} ${TAG_NAME}"
       echo "  $PRGDIR/npm-publish/publish.sh /tmp/${TAG_NAME} --check"
       echo "  $PRGDIR/npm-publish/publish.sh /tmp/${TAG_NAME}"
