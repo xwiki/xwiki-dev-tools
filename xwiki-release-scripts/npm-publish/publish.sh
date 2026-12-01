@@ -31,7 +31,8 @@
 # The project directory holds the root pom.xml and the pnpm-workspace.yaml of the project, with its packages already
 # built (except with --check, which builds them). The Node and pnpm versions (node.version, pnpm.version) and the
 # registries (xwiki.npm.snapshot.registry, xwiki.npm.release.registry) are read from that pom, so that a branch is
-# always published with its own build tools and registries. The registry credentials come from the user's .npmrc.
+# always published with its own build tools and registries. The registry credentials come from the user's npm
+# configuration: .npmrc, or ~/.config/pnpm/auth.ini where "pnpm login" (pnpm 11) stores them.
 
 set -e
 
