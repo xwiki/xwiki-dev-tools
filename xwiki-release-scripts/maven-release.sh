@@ -503,8 +503,11 @@ function publish_npm() {
 
   echo -e "\033[0;32m* Publishing the npm packages\033[0m"
   echo "npm asks you to approve the publication with your two-factor authentication: pnpm prints a link to open."
-  echo "Check the option to skip the two-factor authentication for the next 5 minutes, so that one approval covers every package."
-  read -e -p "Press Enter when you are ready> " tmp
+  echo "Check the option to skip the two-factor authentication for the next 5 minutes, so that one approval covers as many packages as possible."
+  echo "Stay until the end of the publication: pnpm prints a new link when the 5 minutes are over, and fails if it is not approved within 5 minutes."
+  # Without "|| exit", a closed input (e.g. a lost SSH connection) would skip this prompt and start the publication with
+  # nobody to approve it.
+  read -e -p "Press Enter when you are ready> " tmp || exit -1
   until $PRGDIR/npm-publish/publish.sh $RELEASE_CHECKOUT_DIR
   do
     echo -e "\033[1;31mThe npm publication failed.\033[0m"
