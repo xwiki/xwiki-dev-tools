@@ -36,7 +36,7 @@ import {parseArgs} from 'util';
 import {computeDistTag, needsPublishedVersions} from './lib/tags.js';
 import {readPublishedVersions} from './lib/registry.js';
 import {publishCommand} from './lib/publish.js';
-import {publishedVersion, readWorkspacePackages, timestampedVersion} from './lib/workspace.js';
+import {isTimestampedVersion, publishedVersion, readWorkspacePackages, timestampedVersion} from './lib/workspace.js';
 
 const {values: options, positionals} = parseArgs({
   options: {
@@ -57,6 +57,11 @@ const packages = readWorkspacePackages(root);
 // The dist-tag is computed from the version declared in the package.json files, before a SNAPSHOT version is
 // replaced by a timestamp.
 const version = publishedVersion(packages);
+if (isTimestampedVersion(version)) {
+  console.error(`The packages have the version ${version}: an interrupted SNAPSHOT publication left their package.json`
+    + ' files modified. Restore them (e.g. git checkout -- \'**/package.json\') and publish again.');
+  process.exit(1);
+}
 const snapshot = version.includes('SNAPSHOT');
 const registry = snapshot ? options['snapshot-registry'] : options['release-registry'];
 const publishedNames = packages.filter(({private: isPrivate}) => !isPrivate).map(({name}) => name);
@@ -72,6 +77,15 @@ console.log(`Publishing ${publishedNames.length} packages at version ${version} 
 const timestamp = Math.floor(Date.now() / 1000).toString();
 const stamped = snapshot ? packages.filter(({version: packageVersion}) => packageVersion.includes('SNAPSHOT')) : [];
 const originals = stamped.map(({packageJsonPath}) => [packageJsonPath, fs.readFileSync(packageJsonPath, 'utf8')]);
+// Without a handler, Node exits at once on these signals and skips the finally block, leaving the package.json files
+// stamped. With one, an interrupted publication (e.g. an aborted CI build, which signals the whole process group) ends
+// the pnpm process, execSync returns, the files are restored, and then the handler sets the exit code.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, () => {
+    console.error(`The publication was interrupted (${signal}).`);
+    process.exit(1);
+  });
+}
 try {
   for (const {packageJsonPath} of stamped) {
     const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));

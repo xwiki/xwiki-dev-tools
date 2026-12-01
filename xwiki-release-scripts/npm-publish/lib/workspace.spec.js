@@ -22,7 +22,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {publishedVersion, readWorkspacePackages, timestampedVersion} from './workspace.js';
+import {isTimestampedVersion, publishedVersion, readWorkspacePackages, timestampedVersion} from './workspace.js';
 
 describe('readWorkspacePackages', () => {
   let root;
@@ -87,5 +87,17 @@ describe('publishedVersion', () => {
 describe('timestampedVersion', () => {
   it('replaces SNAPSHOT with the timestamp', () => {
     expect(timestampedVersion('18.10.0-SNAPSHOT', '1793975578')).toBe('18.10.0-1793975578');
+  });
+});
+
+describe('isTimestampedVersion', () => {
+  it('recognizes a SNAPSHOT version whose SNAPSHOT was replaced by a timestamp', () => {
+    expect(isTimestampedVersion('18.10.0-1793975578')).toBe(true);
+  });
+
+  it('does not take a release or a release candidate for one', () => {
+    expect(isTimestampedVersion('18.10.0')).toBe(false);
+    expect(isTimestampedVersion('18.10.0-rc-1')).toBe(false);
+    expect(isTimestampedVersion('18.10.0-SNAPSHOT')).toBe(false);
   });
 });

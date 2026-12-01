@@ -72,3 +72,13 @@ export function publishedVersion(packages) {
 export function timestampedVersion(version, timestamp) {
   return version.replace('SNAPSHOT', timestamp);
 }
+
+/**
+ * @param {string} version a version read from the package.json files
+ * @returns {boolean} true when SNAPSHOT was replaced by a timestamp (see timestampedVersion()), i.e. when the
+ *   package.json files were left as they are during a SNAPSHOT publication. Such a version looks like a pre-release
+ *   and would be published to the release registry.
+ */
+export function isTimestampedVersion(version) {
+  return /-\d{10,}$/.test(version);
+}
