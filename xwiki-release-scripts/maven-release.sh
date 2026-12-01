@@ -424,7 +424,7 @@ function finish_release_after_publish() {
   if [[ $1 == 'xwiki-platform' ]]
   then
     # Decide from the tag, so that a missing target/checkout cannot silently skip the publication of the npm packages.
-    publish_npm $(git cat-file -e ${TAG_NAME}:pnpm-workspace.yaml 2> /dev/null && echo true || echo false)
+    publish_npm $(tag_publishes_npm_packages && echo true || echo false)
   fi
   post_cleanup
 }
@@ -432,9 +432,16 @@ function finish_release_after_publish() {
 # The project built by release:perform, holding the npm packages to publish.
 RELEASE_CHECKOUT_DIR=target/checkout
 
-# True when the project built by release:perform has npm packages, i.e. a pnpm workspace (XWiki 18.0+).
+# True when the project built by release:perform has npm packages, i.e. a pnpm workspace.
 function has_npm_packages() {
   [[ -f $RELEASE_CHECKOUT_DIR/pnpm-workspace.yaml ]]
+}
+
+# True when the release tag publishes npm packages, i.e. when its pom defines the npm release registry that
+# npm-publish/publish.sh publishes to (XWiki 18.4+). A pnpm workspace is not enough: 17.10.x has one, holding only private
+# packages, and its pom defines no registry.
+function tag_publishes_npm_packages() {
+  git show ${TAG_NAME}:pom.xml 2> /dev/null | grep -q '<xwiki.npm.release.registry>'
 }
 
 # Check, before release:perform deploys anything, that the npm packages of the release tag created by release:prepare
@@ -447,7 +454,7 @@ function has_npm_packages() {
 # problems caused by the release version. They only take a few seconds besides the build that the dry run needs anyway.
 # The first (mandatory) parameter is the name of the project being released. Only xwiki-platform has npm packages for now.
 function check_npm_packages() {
-  if [[ $1 == 'xwiki-platform' ]] && git cat-file -e ${TAG_NAME}:pnpm-workspace.yaml 2> /dev/null
+  if [[ $1 == 'xwiki-platform' ]] && tag_publishes_npm_packages
   then
     echo -e "\033[0;32m* Checking the npm packages\033[0m"
     local tag_dir
@@ -477,36 +484,33 @@ function check_npm_packages() {
 # npm-publish/publish.sh). npm only accepts a publication approved with the two-factor authentication of the release
 # manager, so this waits for them before publishing, and offers to retry a failed publication. Publishing again is
 # safe: pnpm skips the packages already published, and the dist-tag stays the same.
-# The first (mandatory) parameter is true when the npm packages must exist (resuming with -n), false when a release
-# without npm packages (XWiki older than 18.0) skips the publication.
+# The first (mandatory) parameter is true when the release publishes npm packages (see tag_publishes_npm_packages),
+# false when it skips the publication (XWiki older than 18.4).
 function publish_npm() {
-  if ! has_npm_packages
+  if [[ $1 != 'true' ]]
   then
-    if [[ $1 == 'true' ]]
-    then
-      echo -e "\033[1;31mCannot publish the npm packages: $RELEASE_CHECKOUT_DIR/pnpm-workspace.yaml does not exist in this clone.\033[0m"
-      echo -e "\033[1;31mThe build of the failed run must still be present. Otherwise, publish the npm packages from a fresh build of the tag ${TAG_NAME}:\033[0m"
-      echo "  cd $(pwd)"
-      echo "  git worktree add --detach /tmp/${TAG_NAME} ${TAG_NAME}"
-      echo "  $PRGDIR/npm-publish/publish.sh /tmp/${TAG_NAME} --check"
-      echo "  $PRGDIR/npm-publish/publish.sh /tmp/${TAG_NAME}"
-      echo "  git worktree remove --force /tmp/${TAG_NAME}"
-      echo "  git checkout master && git branch -D ${RELEASE_BRANCH}"
-      echo "The --check run builds the packages, the second run publishes the ones missing from the registry."
-      exit -1
-    fi
     echo -e "\033[0;32m* No npm packages to publish\033[0m"
     return
   fi
-
-  if [[ $1 == 'true' ]]
+  if ! has_npm_packages
   then
-    CHECKOUT_VERSION=$(mvn -B -ntp -q -N -f $RELEASE_CHECKOUT_DIR/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)
-    if [[ $CHECKOUT_VERSION != $VERSION ]]
-    then
-      echo -e "\033[1;31m$RELEASE_CHECKOUT_DIR holds the version $CHECKOUT_VERSION, not $VERSION: it is not the build of the release to resume.\033[0m"
-      exit -1
-    fi
+    echo -e "\033[1;31mCannot publish the npm packages: $RELEASE_CHECKOUT_DIR/pnpm-workspace.yaml does not exist in this clone.\033[0m"
+    echo -e "\033[1;31mThe build of the failed run must still be present. Otherwise, publish the npm packages from a fresh build of the tag ${TAG_NAME}:\033[0m"
+    echo "  cd $(pwd)"
+    echo "  git worktree add --detach /tmp/${TAG_NAME} ${TAG_NAME}"
+    echo "  $PRGDIR/npm-publish/publish.sh /tmp/${TAG_NAME} --check"
+    echo "  $PRGDIR/npm-publish/publish.sh /tmp/${TAG_NAME}"
+    echo "  git worktree remove --force /tmp/${TAG_NAME}"
+    echo "  git checkout master && git branch -D ${RELEASE_BRANCH}"
+    echo "The --check run builds the packages, the second run publishes the ones missing from the registry."
+    exit -1
+  fi
+
+  CHECKOUT_VERSION=$(mvn -B -ntp -q -N -f $RELEASE_CHECKOUT_DIR/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)
+  if [[ $CHECKOUT_VERSION != $VERSION ]]
+  then
+    echo -e "\033[1;31m$RELEASE_CHECKOUT_DIR holds the version $CHECKOUT_VERSION, not $VERSION: it is not the build of the release to resume.\033[0m"
+    exit -1
   fi
 
   echo -e "\033[0;32m* Publishing the npm packages\033[0m"
@@ -539,7 +543,7 @@ function publish_npm() {
 function resume_platform_npm_publication() {
   echo -e "\033[0;33m* Resuming the npm publication of xwiki-platform\033[0m"
   compute_tag_name
-  publish_npm true
+  publish_npm $(tag_publishes_npm_packages && echo true || echo false)
   post_cleanup
 }
 
