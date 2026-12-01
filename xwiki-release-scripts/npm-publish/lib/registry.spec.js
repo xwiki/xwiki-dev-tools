@@ -100,11 +100,32 @@ describe('readPublishedVersions', () => {
     expect(maxRunning).toBe(3);
   });
 
-  it('fails when the registry answers with an error', async () => {
+  it('fails when the registry keeps answering with an error', async () => {
     const fetch = registryFetch({[`${REGISTRY}/@xwiki%2fa`]: 503});
 
-    await expect(readPublishedVersions(['@xwiki/a', '@xwiki/b'], {registry: REGISTRY, fetch}))
+    await expect(readPublishedVersions(['@xwiki/a'], {registry: REGISTRY, fetch, retryDelays: [0, 0]}))
       .rejects.toThrow(`Failed to query [${REGISTRY}/@xwiki%2fa]: HTTP 503`);
+    // The first query and two retries.
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('retries a query answered with 429 or 5xx', async () => {
+    const answers = [{ok: false, status: 429}, {ok: false, status: 502},
+      {ok: true, status: 200, json: async () => ({versions: {'18.4.0': {}}})}];
+    const fetch = vi.fn(async () => answers.shift());
+
+    const versions = await readPublishedVersions(['@xwiki/a'], {registry: REGISTRY, fetch, retryDelays: [0, 0]});
+
+    expect(versions).toEqual(['18.4.0']);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not retry a query answered with another client error', async () => {
+    const fetch = registryFetch({[`${REGISTRY}/@xwiki%2fa`]: 401});
+
+    await expect(readPublishedVersions(['@xwiki/a'], {registry: REGISTRY, fetch, retryDelays: [0, 0]}))
+      .rejects.toThrow(`Failed to query [${REGISTRY}/@xwiki%2fa]: HTTP 401`);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('fails when the registry cannot be reached', async () => {
@@ -113,7 +134,8 @@ describe('readPublishedVersions', () => {
       throw new TypeError('fetch failed', {cause: {code: 'ENOTFOUND'}});
     });
 
-    await expect(readPublishedVersions(['@xwiki/a'], {registry: REGISTRY, fetch}))
+    await expect(readPublishedVersions(['@xwiki/a'], {registry: REGISTRY, fetch, retryDelays: [0, 0]}))
       .rejects.toThrow(`Failed to query [${REGISTRY}/@xwiki%2fa]: fetch failed (ENOTFOUND)`);
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 });
