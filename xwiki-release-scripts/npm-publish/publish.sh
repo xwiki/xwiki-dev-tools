@@ -67,6 +67,15 @@ PUBLINT_ARGUMENTS=$(evaluate xwiki.npm.publintCheck.arguments 2>/dev/null || tru
 # Install the Node and pnpm versions of the project, the way its build does. The downloads are cached in the local
 # Maven repository. One directory per pair of versions, since the plugin keeps an existing installation as it is.
 INSTALL_DIR=$SCRIPT_DIR/target/node-$NODE_VERSION-pnpm-$PNPM_VERSION
+# pnpm 10 runs the npm command to publish, which pnpm 11 no longer needs. Install the npm bundled with Node first,
+# since the plugin keeps an existing Node installation as it is and would then add no npm. A separate directory
+# ignores the installations of this pair of versions made without npm.
+if [[ ${PNPM_VERSION%%.*} -lt 11 ]]
+then
+  INSTALL_DIR=$INSTALL_DIR-npm
+  mvn -B -ntp -q -N -f "$PROJECT_DIR/pom.xml" com.github.eirslett:frontend-maven-plugin:install-node-and-npm \
+    -DnodeVersion=$NODE_VERSION -DinstallDirectory="$INSTALL_DIR"
+fi
 mvn -B -ntp -q -N -f "$PROJECT_DIR/pom.xml" com.github.eirslett:frontend-maven-plugin:install-node-and-pnpm \
   -DnodeVersion=$NODE_VERSION -DpnpmVersion=$PNPM_VERSION -DinstallDirectory="$INSTALL_DIR"
 export PATH=$INSTALL_DIR/node:$PATH
