@@ -26,6 +26,18 @@ skills repository leaves in ~/.gitconfig, or from the Develocity MCP server
 configured for Claude Code (`mcpServers` in ~/.claude.json / $CLAUDE_CONFIG_DIR
 or in a project `.mcp.json`).
 
+A failure of the container itself -- the forbidden-content check of the docker
+test framework, a failing class-level setup -- has no test case in Develocity.
+It is analysed as the test case `executionError` (Jenkins shows such a
+failure under that name, or as a test without a name, `(?)`):
+`Container#executionError` analyses only those failures, a bare `Container`
+includes them with its test cases. The container's per-build outcome comes
+from GET /api/tests/containers; since a container also fails when one of its
+test cases does, the failure list of each failing build tells its own failure
+apart. For a nested test class, ask for the nested container
+(`AllIT$NestedFooIT#executionError`): the enclosing `AllIT` reports a nested
+class's forbidden log content again.
+
 With --recent-failures it works the other way round and lists the tests that
 failed recently, marking each as a new or an already known failure, to find
 candidates worth analysing.
@@ -34,6 +46,7 @@ Examples:
   dv-test-history 'org.xwiki.panels.test.ui.docker.AllIT$NestedNavigationPanelAdministrationIT#navigationPanelAdministration'
   dv-test-history --days 60 'https://community.develocity.cloud/scans/tests?...&tests.container=...&tests.test=...'
   dv-test-history --group-by stack --json out.json 'org.xwiki.foo.AllIT$NestedBarIT'
+  dv-test-history 'org.xwiki.realtime.wysiwyg.test.ui.AllIT$NestedRealtimeWYSIWYGEditorIT#executionError'
   dv-test-history --recent-failures 48
 """
 
@@ -70,6 +83,9 @@ RUN_OUTCOMES = ("passed", "failed", "flaky")
 SQL_CHUNK = 900  # the query API caps result sets at 1000 rows
 MAX_GROUP_COLUMNS = 12  # keep the per-tag and per-week tables readable
 MAX_SUGGESTIONS = 10  # ready-to-run commands printed by --recent-failures
+# The name Jenkins (Surefire/Failsafe) gives a failure of a test container
+# itself, which Develocity records without a test case.
+EXECUTION_ERROR = "executionError"
 USER_AGENT = "dv-test-history/1.0"
 
 
@@ -397,8 +413,70 @@ def fetch_test_cases(dv: Develocity, container: str, query: str) -> list[dict]:
 
 
 def fetch_failing_containers(dv: Develocity, query: str) -> list[dict]:
-    params = [("query", query), ("testOutcomes", "failed"), ("testOutcomes", "flaky")]
+    params = [("query", query), ("testOutcomes", "failed"), ("testOutcomes", "flaky"),
+              ("include", "buildScanIds")]
     return dv.get("/api/tests/containers", params).get("content", [])
+
+
+def fetch_container_level_case(dv: Develocity, container: str,
+                               query: str) -> dict | None:
+    """Return the container's own outcome per build, shaped like a test case.
+
+    A failure of the container itself -- the forbidden-content check of the
+    docker test framework's LogCaptureValidator, a failing @BeforeAll/@AfterAll
+    -- has no test case in Develocity: the container's outcome is `failed` and
+    the build's failure list holds an entry with the container as suite and no
+    test name. Jenkins shows such a failure as a test named `executionError`,
+    or without a name (`(?)`), so `executionError` is the name it gets here. The container's outcome is also `failed`
+    when only one of its test cases or nested containers failed; the failure
+    list, read later for every failing build, tells the two apart (see
+    attach_failures).
+    """
+    params = [("container", container), ("query", query),
+              ("include", "buildScanIds"), ("include", "workUnits")]
+    params += [("testOutcomes", o) for o in OUTCOMES]
+    content = dv.get("/api/tests/containers", params).get("content", [])
+    entry = next((c for c in content if c.get("name") == container), None)
+    if not entry:
+        return None
+    return {**entry, "name": f"{container}.{EXECUTION_ERROR}",
+            "containerLevel": True}
+
+
+def failed_scans(entry: dict) -> set[str]:
+    by_outcome = entry.get("buildScanIdsByOutcome") or {}
+    return set(by_outcome.get("failed", [])) | set(by_outcome.get("flaky", []))
+
+
+def container_level_distribution(container: str, cases: list[dict],
+                                 containers: list[dict]) -> dict:
+    """Outcome counts of a container's own check, from the failing containers
+    and the container's test cases; the runs are those of its busiest case,
+    since a container that did not fail is absent from the failing ones."""
+    entry = next((c for c in containers if c.get("name") == container), None)
+    fails = len(own_failure_scans(entry, cases, containers)) if entry else 0
+    runs = max((sum((c.get("outcomeDistribution") or {}).get(o, 0)
+                    for o in RUN_OUTCOMES) for c in cases), default=0)
+    return {"failed": fails, "passed": max(runs - fails, 0)}
+
+
+def own_failure_scans(container: dict, cases: list[dict],
+                      containers: list[dict]) -> set[str]:
+    """Builds in which a container failed although none of its test cases and
+    none of its nested containers did: the container's own failure.
+
+    A build in which both the container and one of its test cases failed is not
+    counted, since the outcomes alone cannot tell it from a build in which only
+    the test case failed.
+    """
+    name = container.get("name", "")
+    scans = failed_scans(container)
+    for case in cases:
+        scans -= failed_scans(case)
+    for other in containers:
+        if other.get("name", "").startswith(name + "$"):
+            scans -= failed_scans(other)
+    return scans
 
 
 def fetch_build_attributes(dv: Develocity, cache: Cache, scan_ids: list[str],
@@ -636,11 +714,41 @@ def message_lines(message: Any) -> list[str]:
     return [str(message)]
 
 
+# A line of the docker test framework's log, as quoted by its LogCaptureValidator
+# when a container fails on forbidden content: the test JVM's time and thread,
+# the executor relaying the line, then the line the container printed, which
+# starts with its own timestamp and thread -- for XWiki the thread name holds
+# the request URL, form token included. Only the executor and the printed
+# message say what failed.
+CAPTURED_LOG_PREFIX = re.compile(
+    r"^\d{2}:\d{2}:\d{2}\.\d{3} \[[^\]]*\] \w+\s+\S*?\.?(\w+Executor)"
+    r" - (?:STDOUT|STDERR): ")
+CAPTURED_LOG_INNER = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[.,]\d+(?: \w+)? "
+    r"(?:\[(?:[^\[\]]|\[[^\]]*\])*\] )?")
+CAPTURED_LOG_DETAILS: list[tuple[re.Pattern[str], str]] = [
+    # MySQL connection ids, PostgreSQL backend pids.
+    (re.compile(r"\(conn=\d+\)"), "(conn=<n>)"),
+    (re.compile(r"^\[\d+\] "), ""),
+]
+
+
+def normalise_captured_log_line(line: str) -> str:
+    match = CAPTURED_LOG_PREFIX.match(line)
+    if not match:
+        return line
+    printed = CAPTURED_LOG_INNER.sub("", line[match.end():])
+    for pattern, replacement in CAPTURED_LOG_DETAILS:
+        printed = pattern.sub(replacement, printed)
+    return f"{match.group(1)}: {printed}"
+
+
 def normalise_message(message: Any) -> str:
     kept = []
     for line in message_lines(message):
         if NOISE_LINE.match(line):
             continue
+        line = normalise_captured_log_line(line)
         line = SESSION_INFO.sub("", line)
         line = OPAQUE_DETAIL.sub(r"\1: <driver-specific detail>", line)
         if line.strip():
@@ -1194,6 +1302,7 @@ def collect_executions(cases: list[dict], attributes: dict[str, dict],
                 executions.append({
                     "scan_id": scan_id,
                     "test": case_name,
+                    "container_level": bool(case.get("containerLevel")),
                     "outcome": outcome,
                     "time": attrs["start_time"],
                     "tags": attrs["tags"],
@@ -1205,12 +1314,25 @@ def collect_executions(cases: list[dict], attributes: dict[str, dict],
     return executions
 
 
+def failure_test_name(execution: dict) -> str:
+    """The test name a failure of this execution carries in Develocity."""
+    return "" if execution.get("container_level") else execution["test"]
+
+
+def failure_label(failure: dict) -> str:
+    """`Class.test` for a failure, `Class.executionError` for a container's own."""
+    ident = failure.get("id", {})
+    return (f"{ident.get('suiteName', '').rsplit('.', 1)[-1]}."
+            f"{ident.get('testName') or EXECUTION_ERROR}")
+
+
 def attach_failures(dv: Develocity, cache: Cache, executions: list[dict],
                     container: str, args, jobs: int) -> None:
     failing = [e for e in executions if e["outcome"] in ("failed", "flaky")]
     wanted_by_scan: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for execution in failing:
-        wanted_by_scan[execution["scan_id"]].add((container, execution["test"]))
+        wanted_by_scan[execution["scan_id"]].add(
+            (container, failure_test_name(execution)))
 
     def fetch(scan_id: str) -> tuple[str, dict]:
         return scan_id, fetch_build_test_failures(
@@ -1224,16 +1346,22 @@ def attach_failures(dv: Develocity, cache: Cache, executions: list[dict],
 
     for execution in failing:
         data = results.get(execution["scan_id"]) or {"failures": [], "total": 0}
+        wanted_test = failure_test_name(execution)
         mine = [f for f in data["failures"]
                 if f.get("id", {}).get("suiteName") == container
-                and f.get("id", {}).get("testName") == execution["test"]]
+                and (f.get("id", {}).get("testName") or "") == wanted_test]
+        if (not mine and execution["container_level"]
+                and data.get("fetched", 0) >= data.get("total", 0)):
+            # The whole failure list was read and the container has no failure
+            # of its own: it only counts as failed because one of its test
+            # cases or nested containers failed, so its own check passed.
+            execution["outcome"] = "passed"
+            continue
         execution["build_test_failures"] = data.get("total", 0)
         execution["co_failing"] = [
-            f"{f.get('id',{}).get('suiteName','').rsplit('.',1)[-1]}."
-            f"{f.get('id',{}).get('testName','')}"
-            for f in data["failures"]
-            if (f.get("id", {}).get("suiteName"), f.get("id", {}).get("testName"))
-            != (container, execution["test"])]
+            failure_label(f) for f in data["failures"]
+            if (f.get("id", {}).get("suiteName"),
+                f.get("id", {}).get("testName") or "") != (container, wanted_test)]
         if not mine:
             execution["signature"] = "unknown"
             execution["message"] = ""
@@ -2011,11 +2139,16 @@ def report_recent_failures(dv: Develocity, cache: Cache, args, frm: dt.datetime,
     baseline_from = frm - dt.timedelta(days=args.baseline_days)
     if args.baseline_days > 0 and names:
         baseline_query = build_query(baseline_from, frm, project, args.query)
+        baseline_containers = fetch_failing_containers(dv, baseline_query)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for container, cases in pool.map(
                     lambda n: cases_of(n, baseline_query), names):
                 baseline[container] = {c["name"]: c.get("outcomeDistribution") or {}
                                        for c in cases}
+                if cases:
+                    baseline[container][f"{container}.{EXECUTION_ERROR}"] = (
+                        container_level_distribution(
+                            container, cases, baseline_containers))
 
     candidates = []
     for container, cases in recent.items():
@@ -2037,6 +2170,25 @@ def report_recent_failures(dv: Develocity, cache: Cache, args, frm: dt.datetime,
                 + list(by_outcome.get("flaky", [])),
                 "baseline": baseline.get(container, {}).get(full_name),
             })
+
+    # A container's own failure (forbidden log content, class-level setup) has
+    # no test case: list it as `executionError`, like Jenkins does.
+    for entry in containers:
+        container = entry["name"]
+        own = own_failure_scans(entry, recent.get(container, []), containers)
+        if not own:
+            continue
+        distribution = entry.get("outcomeDistribution") or {}
+        candidates.append({
+            "container": container,
+            "case": EXECUTION_ERROR,
+            "failed": len(own),
+            "flaky": 0,
+            "runs": sum(distribution.get(o, 0) for o in RUN_OUTCOMES),
+            "scans": sorted(own),
+            "baseline": baseline.get(container, {}).get(
+                f"{container}.{EXECUTION_ERROR}"),
+        })
 
     scan_ids = sorted({s for c in candidates for s in c["scans"]})
     attributes = (fetch_build_attributes(dv, cache, scan_ids, frm, to)
@@ -2176,7 +2328,9 @@ def main(argv: list[str] | None = None) -> int:
         description="Analyse the failure history of a test using Develocity.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="TARGET is a test container FQN, 'Container#testCase', or a "
-               "Develocity /scans/tests URL.")
+               "Develocity /scans/tests URL. 'Container#executionError' analyses "
+               "the failures of the container itself (forbidden log content, "
+               "class-level setup), which have no test case in Develocity.")
     parser.add_argument("target", nargs="?",
                         help="test container FQN, 'Container#testCase', or a "
                              "Develocity /scans/tests URL; omit it together with "
@@ -2273,7 +2427,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     query = build_query(frm, to, project, args.query)
-    cases = fetch_test_cases(dv, container, query)
+    cases = ([] if test_filter == EXECUTION_ERROR
+             else fetch_test_cases(dv, container, query))
+    if test_filter in (None, EXECUTION_ERROR):
+        # The container's own failures (forbidden log content, class-level
+        # setup) have no test case; analyse them as `executionError`.
+        container_case = fetch_container_level_case(dv, container, query)
+        if container_case and (test_filter or failed_scans(container_case)):
+            cases.append(container_case)
     if not cases:
         print(f"No test cases found for container {container!r} in the window "
               f"(query: {query}).", file=sys.stderr)
