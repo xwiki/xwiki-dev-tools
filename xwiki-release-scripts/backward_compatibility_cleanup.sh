@@ -130,30 +130,31 @@ function cleanup_revapi_ignores ()
   done
 }
 
-## Sets the [xwiki.compatibility.previous.version] property of the pom $1 to the released version $2, only if it's
-## greater than the current value, since Revapi must never compare against an older release (e.g. when releasing a
-## bugfix of an older stable branch). When $3 is "confirm", asks for confirmation first. Sets COMPATIBILITY_VERSION to
-## the resulting value of the property.
+## Sets the [xwiki.compatibility.previous.version] property of the pom $1 of the branch $3 to the released version $2,
+## only if it's greater than the current value, since Revapi must never compare against an older release (e.g. when
+## releasing a bugfix of an older stable branch). When $4 is "confirm", asks for confirmation first. Sets
+## COMPATIBILITY_VERSION to the resulting value of the property.
 function update_compatibility_property ()
 {
-  local file=$1 released=$2 confirm=$3 answer
+  local file=$1 released=$2 branch=$3 confirm=$4 answer
 
   COMPATIBILITY_VERSION=$(xml_value "$file" "/m:project/m:properties/m:$COMPATIBILITY_PROPERTY")
   if ! [[ "$COMPATIBILITY_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-    echo "ERROR: invalid [$COMPATIBILITY_PROPERTY] [$COMPATIBILITY_VERSION] in [$file]."
+    echo "ERROR: invalid [$COMPATIBILITY_PROPERTY] [$COMPATIBILITY_VERSION] in [$file] on branch [$branch]."
     return 1
   fi
 
   if ! version_lt "$COMPATIBILITY_VERSION" "$released"; then
-    echo "## [$COMPATIBILITY_PROPERTY] is [$COMPATIBILITY_VERSION], not lower than [$released]: not updated."
+    echo "## [$COMPATIBILITY_PROPERTY] is [$COMPATIBILITY_VERSION] on branch [$branch], not lower than" \
+      "[$released]: not updated."
     return 0
   fi
 
   if [[ "$confirm" == "confirm" ]]; then
-    echo "Update [$COMPATIBILITY_PROPERTY] from [$COMPATIBILITY_VERSION] to [$released]?"
+    echo "Update [$COMPATIBILITY_PROPERTY] from [$COMPATIBILITY_VERSION] to [$released] on branch [$branch]?"
     read -p "[y/N] " answer
     if ! [[ "$answer" =~ ^([yY][eE][sS]|[yY])$ ]]; then
-      echo "## [$COMPATIBILITY_PROPERTY] not updated."
+      echo "## [$COMPATIBILITY_PROPERTY] not updated on branch [$branch]."
       return 0
     fi
   fi
@@ -175,7 +176,7 @@ function update_compatibility_version ()
 
   git checkout $branch || exit 4
   git pull --rebase origin $branch || exit 4
-  update_compatibility_property pom.xml "$VERSION" "$confirm" || exit 5
+  update_compatibility_property pom.xml "$VERSION" "$branch" "$confirm" || exit 5
 
   if ! git diff --quiet; then
     git --no-pager diff || exit 4
