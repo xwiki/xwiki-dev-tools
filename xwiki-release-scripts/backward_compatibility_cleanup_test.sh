@@ -173,12 +173,104 @@ function test_invalid_current_version ()
   assert_equals "invalid current version: unchanged" "$before" "$(cat "$file")"
 }
 
+## Writes a pom with the compatibility version $1 and prints its path.
+function compatibility_pom ()
+{
+  local file="$WORK_DIR/compatibility-pom-$RANDOM.xml"
+  cat > "$file" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <properties>
+    <xwiki.compatibility.previous.version>$1</xwiki.compatibility.previous.version>
+  </properties>
+</project>
+EOF
+  echo "$file"
+}
+
+function compatibility_property ()
+{
+  xml_value "$1" "/m:project/m:properties/m:xwiki.compatibility.previous.version"
+}
+
+function test_compatibility_version_updated ()
+{
+  local file=$(compatibility_pom 18.10.0)
+
+  update_compatibility_property "$file" 18.10.1 stable-18.10.x > /dev/null
+
+  assert_equals "compatibility updated: property" "18.10.1" "$(compatibility_property "$file")"
+  assert_equals "compatibility updated: variable" "18.10.1" "$COMPATIBILITY_VERSION"
+}
+
+function test_compatibility_version_not_lowered ()
+{
+  ## E.g. master after the release of a bugfix of an older stable branch.
+  local file=$(compatibility_pom 18.10.0)
+  local before=$(cat "$file")
+
+  update_compatibility_property "$file" 17.10.5 master confirm <<< "y" > /dev/null
+
+  assert_equals "compatibility not lowered: pom" "$before" "$(cat "$file")"
+  assert_equals "compatibility not lowered: variable" "18.10.0" "$COMPATIBILITY_VERSION"
+}
+
+function test_compatibility_version_confirmed ()
+{
+  local file=$(compatibility_pom 18.10.0)
+
+  ## Not captured with $(...), which would set COMPATIBILITY_VERSION in a subshell.
+  update_compatibility_property "$file" 18.10.1 master confirm <<< "y" > "$WORK_DIR/output"
+
+  assert_equals "compatibility confirmed: question" \
+    "Update [xwiki.compatibility.previous.version] from [18.10.0] to [18.10.1] on branch [master]?" \
+    "$(cat "$WORK_DIR/output")"
+  assert_equals "compatibility confirmed: property" "18.10.1" "$(compatibility_property "$file")"
+  assert_equals "compatibility confirmed: variable" "18.10.1" "$COMPATIBILITY_VERSION"
+}
+
+function test_compatibility_version_refused ()
+{
+  local file=$(compatibility_pom 18.10.0)
+  local before=$(cat "$file")
+
+  update_compatibility_property "$file" 18.10.1 master confirm <<< "n" > /dev/null
+
+  assert_equals "compatibility refused: pom" "$before" "$(cat "$file")"
+  ## The cleanup then keeps the ignores still needed against the unchanged compatibility version.
+  assert_equals "compatibility refused: variable" "18.10.0" "$COMPATIBILITY_VERSION"
+}
+
+function test_compatibility_version_invalid ()
+{
+  local file=$(compatibility_pom '${some.property}')
+  local before=$(cat "$file")
+
+  update_compatibility_property "$file" 18.10.1 stable-18.10.x > /dev/null
+  assert_equals "compatibility invalid: status" "1" "$?"
+  assert_equals "compatibility invalid: pom" "$before" "$(cat "$file")"
+}
+
+function test_two_digits_released_version ()
+{
+  ## As a version without qualifier, 18.10 would be lower than 18.10.0-rc-1.
+  assert_equals "two digits version" "18.10.0" \
+    "$(source "$(dirname "$0")/backward_compatibility_cleanup.sh" 18.10; echo "$VERSION")"
+}
+
 test_master_after_bugfix
 test_stable_after_bugfix
 test_group_versions
 test_without_versions
 test_rest_of_the_pom_unchanged
 test_invalid_current_version
+test_compatibility_version_updated
+test_compatibility_version_not_lowered
+test_compatibility_version_confirmed
+test_compatibility_version_refused
+test_compatibility_version_invalid
+test_two_digits_released_version
 
 if [[ $FAILURES == 0 ]]; then
   echo "All tests passed."
