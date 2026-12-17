@@ -78,11 +78,17 @@ function update_versions_attachment ()
 ## The versions are given as a comma-separated list in an [observedInVersions] attachment of each difference, or of
 ## its revapi.differences group for the differences without their own. A difference whose versions are all removed is
 ## removed, and so is a group whose differences are all removed. A difference without any [observedInVersions]
-## attachment is removed with a warning.
+## attachment is removed with a warning. Fails without changing the pom if the current version is not a version made of
+## numbers separated by dots, since every ignore would be removed otherwise.
 function cleanup_revapi_ignores ()
 {
   local file=$1 released=$2 current=$3
   local group_count group group_versions group_kept item_count item item_versions kept i g
+
+  if ! [[ "$current" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+    echo "ERROR: invalid current version [$current] for [$file], no revapi ignore removed."
+    return 1
+  fi
 
   group_count=$(xml_value "$file" "count($REVAPI_GROUPS)")
   ## Iterate backwards so that deleting a node doesn't shift the indexes of the nodes still to visit.
@@ -154,12 +160,13 @@ function backward_compatibility_cleanup ()
 
     IGNORES_FILE="${PROJECTS[$PROJECT]}"
 
-    local current_version=$(xmlstarlet sel "${POM_NAMESPACE[@]}" -t -v "/m:project/m:version" pom.xml)
+    local current_version
+    current_version=$(xml_value pom.xml "/m:project/m:version")
     current_version=${current_version%-SNAPSHOT}
 
     echo "## Removing the revapi ignores not needed anymore from [$IGNORES_FILE]..."
 
-    cleanup_revapi_ignores "$IGNORES_FILE" "$VERSION" "$current_version"
+    cleanup_revapi_ignores "$IGNORES_FILE" "$VERSION" "$current_version" || exit 5
 
     DIFF=`git --no-pager -c color.ui=always diff`
     [[ $? == 0 ]] || exit 4

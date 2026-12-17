@@ -159,11 +159,26 @@ function test_rest_of_the_pom_unchanged ()
   assert_equals "unchanged" "$before" "$(cat "$file")"
 }
 
+function test_invalid_current_version ()
+{
+  local file=$(pom "$(group "" "$(item next "$(versions 19.0.0-rc-1)")")")
+  local before=$(cat "$file") output
+
+  ## E.g. when the version of the root pom cannot be read.
+  output=$(cleanup_revapi_ignores "$file" 18.10.1 "")
+
+  assert_equals "invalid current version: status" "1" "$?"
+  assert_equals "invalid current version: error" \
+    "ERROR: invalid current version [] for [$file], no revapi ignore removed." "$output"
+  assert_equals "invalid current version: unchanged" "$before" "$(cat "$file")"
+}
+
 test_master_after_bugfix
 test_stable_after_bugfix
 test_group_versions
 test_without_versions
 test_rest_of_the_pom_unchanged
+test_invalid_current_version
 
 if [[ $FAILURES == 0 ]]; then
   echo "All tests passed."
