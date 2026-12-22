@@ -356,6 +356,30 @@ function pre_update_packages_versions() {
   set_packages_version $VERSION
 }
 
+# Check that the versions of Java and Maven are the ones required to release the project, before release:prepare creates
+# the tag and before anything is deployed.
+# release:perform skips all the Enforcer rules to speed up the release, since the CI already validated the dependencies.
+# But the rules related to the environment depend on the release machine, so the CI cannot validate them.
+# release:prepare executes some of them, but without the "release" profile, which has its own requirements (e.g. a more
+# recent Maven). Hence the performRelease property, which enables that profile like release:perform does.
+# The first (mandatory) parameter is the name of the project being released.
+function check_environment() {
+  echo -e "\033[0;32m* Checking the versions of Java and Maven\033[0m"
+  if ! mvn -B -ntp -N -DperformRelease=true enforcer:enforce@enforce-java enforcer:enforce@enforce-maven
+  then
+    echo -e "\033[1;31mThe environment check of $1 failed (see the Maven error above). Nothing was tagged or deployed for $1.\033[0m"
+    # The local release branch would make a restart fail.
+    if git checkout master -q && git branch -D ${RELEASE_BRANCH}
+    then
+      echo -e "\033[1;31mThe local release branch ${RELEASE_BRANCH} was removed.\033[0m"
+    else
+      echo -e "\033[1;31mCould not remove the local release branch. Remove it with: git checkout master && git branch -D ${RELEASE_BRANCH}\033[0m"
+    fi
+    echo -e "\033[1;31mFix the problem, then restart the release, skipping the projects already released (-C for xwiki-commons, -R for xwiki-rendering).\033[0m"
+    exit -2
+  fi
+}
+
 # Perform the actual maven release.
 # Invoke mvn release:prepare, followed by mvn release:perform (which builds and publishes the
 # artifacts to the remote repository: Maven Central for xwiki-commons/xwiki-rendering,
@@ -367,6 +391,8 @@ function release_maven() {
   # FIXME: Workaround what looks like a Maven release or clean plugin bug until we find/fix the root cause
   echo -e "\033[0;32m* delete target root folder\033[0m"
   rm -rf target || exit -2
+
+  check_environment $1
 
   echo -e "\033[0;32m* release:prepare\033[0m"
   # Note: We disable the Develocity local and remote caches to make sure everything is rebuilt and to avoid
@@ -397,6 +423,7 @@ function release_maven() {
   # Note: We disable the Develocity local and remote caches to make sure everything is rebuilt and to avoid
   # any security issue (e.g. if the remote cache has been compromised for example).
   # Hence the: -Ddevelocity.cache.local.enabled=false -Ddevelocity.cache.remote.enabled=false
+  # Note: The Enforcer rules related to the environment are skipped here, but check_environment already executed them.
   mvn -e --batch-mode release:perform -DpushChanges=false -DlocalCheckout=true -Ddevelocity.cache.local.enabled=false -Ddevelocity.cache.remote.enabled=false -Plegacy,integration-tests,standalone,flavor-integration-tests,distribution,docker ${TEST_SKIP} -Darguments="-Plegacy,integration-tests,flavor-integration-tests,distribution,docker ${TEST_SKIP} -Dxwiki.checkstyle.skip=true -Dxwiki.revapi.skip=true -Dxwiki.enforcer.skip=true -Dxwiki.spoon.skip=true -Ddevelocity.cache.local.enabled=false -Ddevelocity.cache.remote.enabled=false" || exit -2
 }
 
