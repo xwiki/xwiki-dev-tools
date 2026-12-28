@@ -431,7 +431,8 @@ function release_maven() {
 # this overwrites it with a signed one. Requires TAG_NAME to be set.
 function create_signed_tag() {
   echo -e "\033[0;32m* Creating GPG-signed tag\033[0m"
-  git checkout ${TAG_NAME} -q
+  # Without "|| exit", a failed checkout would move the tag to whatever is checked out.
+  git checkout ${TAG_NAME} -q || exit -1
   git tag -s -f -m "Tagging ${TAG_NAME}" ${TAG_NAME}
 }
 
@@ -606,7 +607,7 @@ function post_update_packages_versions() {
 # Push changes made to the release branch (new SNAPSHOT version, etc)
 function push_release() {
   echo -e "\033[0;32m* Switch to release base branch\033[0m"
-  git checkout ${RELEASE_FROM_BRANCH}
+  git checkout ${RELEASE_FROM_BRANCH} || exit -1
   echo -e "\033[0;32m* Merge release branch\033[0m"
   git merge ${RELEASE_BRANCH} || exit -1
   echo -e "\033[0;32m* Push release base branch\033[0m"
@@ -627,7 +628,7 @@ function push_release() {
     git merge --no-edit origin/${RELEASE_FROM_BRANCH} || break
   done
   echo -e "\033[1;31mCould not push ${RELEASE_FROM_BRANCH}. The artifacts are already published: do not clean this clone and do not restart the release from scratch.\033[0m"
-  echo -e "\033[1;31mFix the problem in this clone (in case of conflict, resolve it and commit the merge, never rebase), then finish the release with the option -p.\033[0m"
+  echo -e "\033[1;31mFix the problem in this clone (in case of conflict, resolve it and commit the merge, never rebase), then finish the release with the option -p $(basename "$PWD").\033[0m"
   exit -1
 }
 
@@ -639,6 +640,8 @@ function check_remaining_release_snapshots() {
   then
     echo -e "\033[1;33mThe following files of ${RELEASE_FROM_BRANCH} still use ${VERSION}-SNAPSHOT, move them to ${NEXT_SNAPSHOT_VERSION}:\033[0m"
     echo "$remaining"
+    # Repeated at the end of the script, since a lot is displayed until then.
+    REMAINING_RELEASE_SNAPSHOTS+="$(basename "$PWD") (${RELEASE_FROM_BRANCH}):"$'\n'"$remaining"$'\n'
   fi
 }
 
@@ -675,6 +678,13 @@ function push_tag() {
 # this project have actually been published.
 function resume_project_after_publish() {
   echo -e "\033[0;33m* Resuming $1 right after the Maven publish\033[0m"
+
+  # push_release() leaves a merge in progress in case of conflict. Check it first: Maven cannot read a pom.xml in conflict.
+  if git rev-parse --verify --quiet MERGE_HEAD > /dev/null
+  then
+    echo -e "\033[1;31mCannot resume $1: a merge is in progress in this clone. Resolve the conflicts and commit the merge first.\033[0m"
+    exit -1
+  fi
 
   # The normal flow sets a number of variables in the steps we are skipping here
   # (create_release_branch, pre_update_versions, ...). We reconstruct the ones consumed by
@@ -842,6 +852,11 @@ function release_all() {
   fi
 
   echo -e "\033[1;32mAll done!\033[0m"
+  if [[ -n $REMAINING_RELEASE_SNAPSHOTS ]]
+  then
+    echo -e "\033[1;33mThe following files still use ${VERSION}-SNAPSHOT, move them to ${NEXT_SNAPSHOT_VERSION}:\033[0m"
+    echo -n "$REMAINING_RELEASE_SNAPSHOTS"
+  fi
   clean_env
 }
 
