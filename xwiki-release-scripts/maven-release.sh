@@ -610,7 +610,36 @@ function push_release() {
   echo -e "\033[0;32m* Merge release branch\033[0m"
   git merge ${RELEASE_BRANCH} || exit -1
   echo -e "\033[0;32m* Push release base branch\033[0m"
-  git push origin ${RELEASE_FROM_BRANCH} || exit -1
+  local attempt
+  for attempt in 1 2 3 4 5
+  do
+    if git push origin ${RELEASE_FROM_BRANCH}
+    then
+      check_remaining_release_snapshots
+      return
+    fi
+    # The push is rejected when something was pushed to the branch since the release branch was created: merge it and try
+    # again. Never rebase: it would rewrite the commits of the release, which the tag points to.
+    git fetch origin ${RELEASE_FROM_BRANCH} || break
+    # The branch did not move, so the push failed for another reason and merging won't help.
+    git merge-base --is-ancestor origin/${RELEASE_FROM_BRANCH} HEAD && break
+    echo -e "\033[0;33m* ${RELEASE_FROM_BRANCH} was modified during the release, merging the changes\033[0m"
+    git merge --no-edit origin/${RELEASE_FROM_BRANCH} || break
+  done
+  echo -e "\033[1;31mCould not push ${RELEASE_FROM_BRANCH}. The artifacts are already published: do not clean this clone and do not restart the release from scratch.\033[0m"
+  echo -e "\033[1;31mFix the problem in this clone (in case of conflict, resolve it and commit the merge, never rebase), then finish the release with the option -p.\033[0m"
+  exit -1
+}
+
+# Warn about what still uses the SNAPSHOT version preceding the release: typically a module added to the branch during the
+# release, which release:prepare could not move to the next version.
+function check_remaining_release_snapshots() {
+  local remaining=`git grep -lF "${VERSION}-SNAPSHOT" -- '*pom.xml' '*package.json'`
+  if [[ -n $remaining ]]
+  then
+    echo -e "\033[1;33mThe following files of ${RELEASE_FROM_BRANCH} still use ${VERSION}-SNAPSHOT, move them to ${NEXT_SNAPSHOT_VERSION}:\033[0m"
+    echo "$remaining"
+  fi
 }
 
 # Cleanup sources again, after the release.
