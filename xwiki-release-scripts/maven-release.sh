@@ -614,11 +614,7 @@ function push_release() {
   local attempt
   for attempt in 1 2 3 4 5
   do
-    if git push origin ${RELEASE_FROM_BRANCH}
-    then
-      check_remaining_release_snapshots
-      return
-    fi
+    git push origin ${RELEASE_FROM_BRANCH} && return
     # The push is rejected when something was pushed to the branch since the release branch was created: merge it and try
     # again. Never rebase: it would rewrite the commits of the release, which the tag points to.
     git fetch origin ${RELEASE_FROM_BRANCH} || break
@@ -630,19 +626,6 @@ function push_release() {
   echo -e "\033[1;31mCould not push ${RELEASE_FROM_BRANCH}. The artifacts are already published: do not clean this clone and do not restart the release from scratch.\033[0m"
   echo -e "\033[1;31mFix the problem in this clone (in case of conflict, resolve it and commit the merge, never rebase), then finish the release with the option -p $(basename "$PWD").\033[0m"
   exit -1
-}
-
-# Warn about what still uses the SNAPSHOT version preceding the release: typically a module added to the branch during the
-# release, which release:prepare could not move to the next version.
-function check_remaining_release_snapshots() {
-  local remaining=`git grep -lF "${VERSION}-SNAPSHOT" -- '*pom.xml' '*package.json'`
-  if [[ -n $remaining ]]
-  then
-    echo -e "\033[1;33mThe following files of ${RELEASE_FROM_BRANCH} still use ${VERSION}-SNAPSHOT, move them to ${NEXT_SNAPSHOT_VERSION}:\033[0m"
-    echo "$remaining"
-    # Repeated at the end of the script, since a lot is displayed until then.
-    REMAINING_RELEASE_SNAPSHOTS+="$(basename "$PWD") (${RELEASE_FROM_BRANCH}):"$'\n'"$remaining"$'\n'
-  fi
 }
 
 # Cleanup sources again, after the release.
@@ -852,11 +835,6 @@ function release_all() {
   fi
 
   echo -e "\033[1;32mAll done!\033[0m"
-  if [[ -n $REMAINING_RELEASE_SNAPSHOTS ]]
-  then
-    echo -e "\033[1;33mThe following files still use ${VERSION}-SNAPSHOT, move them to ${NEXT_SNAPSHOT_VERSION}:\033[0m"
-    echo -n "$REMAINING_RELEASE_SNAPSHOTS"
-  fi
   clean_env
 }
 
