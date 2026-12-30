@@ -66,4 +66,4 @@ if [[ -f pom.xml ]]; then
         done <<< "$JAVA_PATHS"
     fi
 fi
-mvn $@
+mvn "$@"
