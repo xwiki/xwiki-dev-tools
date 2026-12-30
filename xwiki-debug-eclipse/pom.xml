@@ -25,7 +25,7 @@
   <parent>
     <groupId>org.xwiki.platform</groupId>
     <artifactId>xwiki-platform-distribution</artifactId>
-    <version>18.8.0-SNAPSHOT</version>
+    <version>18.9.0-SNAPSHOT</version>
   </parent>
   <groupId>org.xwiki.dev</groupId>
   <artifactId>xwiki</artifactId>
@@ -159,63 +159,35 @@
     <dependency>
       <groupId>org.xwiki.contrib.oidc</groupId>
       <artifactId>oidc-authenticator</artifactId>
-      <version>2.18.2-SNAPSHOT</version>
+      <version>2.23.1-SNAPSHOT</version>
+      <exclusions>
+        <exclusion>
+          <groupId>org.xwiki.contrib</groupId>
+          <artifactId>authservice-backport-api</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
 -->
-
 <!-- 
     <dependency>
       <groupId>org.xwiki.contrib.ldap</groupId>
       <artifactId>ldap-authenticator</artifactId>
       <version>9.8.1-SNAPSHOT</version>
+      <exclusions>
+        <exclusion>
+          <groupId>org.xwiki.contrib</groupId>
+          <artifactId>authservice-backport-api</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
 -->
 
-<!--
     <dependency>
       <groupId>org.xwiki.contrib.replication</groupId>
       <artifactId>replication-ui</artifactId>
-      <version>2.3.1-SNAPSHOT</version>
+      <version>2.3.11-SNAPSHOT</version>
       <type>xar</type>
-      <exclusions>
-        <exclusion>
-          <groupId>org.xwiki.platform</groupId>
-          <artifactId>*</artifactId>
-        </exclusion>
-        <exclusion>
-          <groupId>org.xwiki.commons</groupId>
-          <artifactId>*</artifactId>
-        </exclusion>
-        <exclusion>
-          <groupId>org.xwiki.rendering</groupId>
-          <artifactId>*</artifactId>
-        </exclusion>
-      </exclusions>
     </dependency>
--->
-
-<!--
-    <dependency>
-      <groupId>com.xwiki.projects.rr</groupId>
-      <artifactId>xwiki-rr-data-labelling-extensions-labelling-ui</artifactId>
-      <version>2.4-SNAPSHOT</version>
-      <type>xar</type>
-      <exclusions>
-        <exclusion>
-          <groupId>org.xwiki.platform</groupId>
-          <artifactId>*</artifactId>
-        </exclusion>
-        <exclusion>
-          <groupId>org.xwiki.commons</groupId>
-          <artifactId>*</artifactId>
-        </exclusion>
-        <exclusion>
-          <groupId>org.xwiki.rendering</groupId>
-          <artifactId>*</artifactId>
-        </exclusion>
-      </exclusions>
-    </dependency>
--->
   </dependencies>
   <build>
     <plugins>

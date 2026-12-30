@@ -44,6 +44,7 @@ __pycache__
 # XWiki Debug Eclipse files
 /xwiki-debug-eclipse/src/main/webapp/WEB-INF/currentoracle_hibernate.cfg.xml
 /xwiki-debug-eclipse/src/main/webapp/WEB-INF/currentpgsql_hibernate.cfg.xml
+/xwiki-debug-eclipse/.settings/org.eclipse.ltk.core.refactoring.prefs
 
 
 # Node
